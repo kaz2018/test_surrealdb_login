@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>SurrealDB ログインテスト</title>
+  <style>
+    body { font-family: sans-serif; max-width: 480px; margin: 60px auto; padding: 0 16px; }
+    h1 { font-size: 1.2rem; }
+    input { display: block; width: 100%; padding: 8px; margin: 8px 0; box-sizing: border-box; }
+    button { padding: 8px 20px; margin: 4px 4px 0 0; cursor: pointer; }
+    pre { background: #f4f4f4; padding: 12px; font-size: 0.85rem; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <h1>SurrealDB ログインテスト</h1>
+
+  <label>Email</label>
+  <input type="email" id="email" placeholder="test@example.com">
+
+  <label>Password</label>
+  <input type="password" id="password" placeholder="password">
+
+  <button onclick="register()">新規登録</button>
+  <button onclick="login()">ログイン</button>
+
+  <h2>結果</h2>
+  <pre id="output">ここに結果が表示されます</pre>
+
+  <script type="module">
+    import { Surreal } from "https://esm.sh/surrealdb";
+    import { SURREAL_URL as URL, SURREAL_NS as NS, SURREAL_DB as DB } from "./config.js";
+
+    function show(data) {
+      document.getElementById("output").textContent =
+        typeof data === "string" ? data : JSON.stringify(data, null, 2);
+    }
+
+    async function withDB(fn) {
+      const db = new Surreal();
+      try {
+        await db.connect(URL);
+        await db.use({ namespace: NS, database: DB });
+        await fn(db);
+      } catch (err) {
+        show("エラー: " + (err.message ?? err));
+      } finally {
+        await db.close();
+      }
+    }
+
+    window.register = () => withDB(async (db) => {
+      const email    = document.getElementById("email").value;
+      const password = document.getElementById("password").value;
+      const token = await db.signup({
+        namespace: NS, database: DB, access: "account",
+        variables: { email, password },
+      });
+      show({ result: "登録成功", token });
+    });
+
+    window.login = () => withDB(async (db) => {
+      const email    = document.getElementById("email").value;
+      const password = document.getElementById("password").value;
+      const token = await db.signin({
+        namespace: NS, database: DB, access: "account",
+        variables: { email, password },
+      });
+      show({ result: "ログイン成功", token });
+    });
+  </script>
+</body>
+</html>

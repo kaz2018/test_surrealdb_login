@@ -1,0 +1,9 @@
+[project]
+name = "test-surrealdb-login"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.12"
+dependencies = [
+    "python-dotenv>=1.2.2",
+    "surrealdb>=1.0.8",
+]

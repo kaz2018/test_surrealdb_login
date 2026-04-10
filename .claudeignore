@@ -1,0 +1,13 @@
+# 依存関係（大きなディレクトリ）
+**/.venv/
+**/node_modules/
+
+# ロックファイル（読む必要がない）
+uv.lock
+**/package-lock.json
+**/pnpm-lock.yaml
+
+# ビルド成果物
+**/.svelte-kit/
+**/build/
+**/dist/
