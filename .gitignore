@@ -1,5 +1,6 @@
 # 環境変数・接続情報
-.env
+**/.env
+!**/.env.example
 **/config.js
 !**/config.example.js
 
