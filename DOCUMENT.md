@@ -35,7 +35,18 @@ SurrealDB Cloud を使ったログイン機能の最小構成プロトタイプ�
 │   ├── index.html
 │   ├── config.js         # gitignore（実際の接続情報）
 │   └── config.example.js # テンプレート
-└── svelte/               # 将来追加予定
+└── svelte/               # SvelteKit SPA クライアント
+    ├── .env              # gitignore（実際の接続情報）
+    ├── .env.example      # テンプレート
+    ├── package.json
+    ├── svelte.config.js
+    ├── vite.config.js
+    └── src/
+        ├── app.html
+        ├── lib/
+        │   └── surreal.js  # DB接続ヘルパー
+        └── routes/
+            └── +page.svelte
 ```
 
 ---
@@ -48,8 +59,10 @@ SurrealDB Cloud を使ったログイン機能の最小構成プロトタイプ�
 | Python バージョン | 3.12 |
 | パッケージ管理 | uv |
 | Python SDK | surrealdb 1.0.8 |
-| JS SDK | surrealdb 2.x (esm.sh CDN) |
-| Webサーバー (開発用) | Python 標準ライブラリ `http.server` |
+| JS SDK (vanilla-js) | surrealdb 2.x (esm.sh CDN) |
+| JS SDK (Svelte) | surrealdb ^1.0.0 (npm) |
+| Svelte フレームワーク | SvelteKit 2.x + adapter-static (SPA モード) |
+| Webサーバー (開発用) | Python 標準ライブラリ `http.server` / Vite dev server |
 
 ---
 
@@ -135,6 +148,24 @@ export const SURREAL_NS  = "YOUR_NAMESPACE";
 export const SURREAL_DB  = "YOUR_DATABASE";
 ```
 
+### 5-5. Svelte の接続情報設定
+
+`svelte/.env` は gitignore されているため、`.env.example` をコピーして作成する。
+
+```bash
+cd svelte
+cp .env.example .env
+# .env に実際の接続情報を入力
+npm install
+```
+
+```
+# svelte/.env
+VITE_SURREAL_URL=wss://YOUR_SURREAL_CLOUD_URL/rpc
+VITE_SURREAL_NS=YOUR_NAMESPACE
+VITE_SURREAL_DB=YOUR_DATABASE
+```
+
 ---
 
 ## 8. 使い方
@@ -162,6 +193,22 @@ uv run python -m http.server 8080
 ```
 
 `http://localhost:8080` をブラウザで開く。
+
+### Svelte SPA
+
+```bash
+cd svelte
+cp .env.example .env  # 実際の接続情報を入力
+npm install           # 初回のみ
+npm run dev           # 開発サーバー起動 (http://localhost:5173)
+```
+
+本番ビルドの場合:
+
+```bash
+npm run build   # build/ ディレクトリに出力
+npm run preview # ビルド結果をローカルで確認
+```
 
 ---
 
@@ -324,5 +371,114 @@ await db.signup({ namespace: NS, database: DB, access: "account", variables: { e
 |------------|---------|---------|
 | Python CLI | ✅ | ✅ |
 | ブラウザ JS | ✅ | ✅ |
+| Svelte SPA | - | - |
 
 ログイン成功時に JWT トークン（`eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9...`）が返却されることを確認済み。
+
+---
+
+## 12. ns:agemas / db:main に対するログインテスト（2026-04-11）
+
+### 接続情報
+
+| 項目 | 値 |
+|------|------|
+| URL | `wss://surreal-dragon-06emvh2un1o932cjgupvfh8eno.aws-aps1.surreal.cloud/rpc` |
+| Namespace | `agemas` |
+| Database | `main` |
+
+### スキーマ構成
+
+#### アクセス定義: `user`
+
+```sql
+DEFINE ACCESS user ON DATABASE TYPE RECORD
+    SIGNIN (
+        SELECT * FROM user
+        WHERE user_id = $user_id
+          AND crypto::argon2::compare(password, $password)
+    )
+    WITH JWT ALGORITHM HS512 ...
+    DURATION FOR TOKEN 15m, FOR SESSION 1d
+```
+
+- `SIGNUP` なし → ユーザーは管理者が直接 `CREATE` で作成する
+- 認証キーは `email` ではなく `user_id`
+
+#### テーブル: `user`
+
+| フィールド | 型 | デフォルト | 備考 |
+|-----------|-----|-----------|------|
+| user_id | string | なし | **必須**・UNIQUE インデックスあり |
+| password | string | なし | **必須**・argon2 ハッシュ済みで保存 |
+| first_name | string | なし | **必須** |
+| last_name | string | なし | **必須** |
+| role | string | `'user'` | `'admin'` を指定すると管理者権限 |
+| created_at | datetime | `time::now()` | 自動設定 |
+
+パーミッション:
+- SELECT: `id = $auth.id` または `$auth.role = 'admin'` または未認証
+- CREATE / DELETE: `$auth.role = 'admin'` のみ
+- UPDATE: `id = $auth.id` または `$auth.role = 'admin'`
+
+### テストユーザー作成（Surrealist で root 接続して実行）
+
+```sql
+USE NAMESPACE agemas;
+USE DATABASE main;
+
+CREATE user SET
+    user_id    = 'testuser01',
+    password   = crypto::argon2::generate('test_password_123'),
+    first_name = 'Test',
+    last_name  = 'User',
+    role       = 'admin';
+```
+
+### Python CLI の変更点
+
+`ns:agemasu / db:login_test` との差分:
+
+| 項目 | 旧 (login_test) | 新 (main) |
+|------|----------------|-----------|
+| アクセス定義名 | `account` | `user` |
+| 認証キー | `email` | `user_id` |
+| SIGNUP | あり | なし |
+
+`.env`:
+```
+SURREAL_NS=agemas
+SURREAL_DB=main
+```
+
+`main.py` の signin 呼び出し:
+```python
+token = db.signin({
+    "access": "user",
+    "namespace": NS,
+    "database": DB,
+    "variables": {
+        "user_id": user_id,
+        "password": password,
+    },
+})
+```
+
+### 動作確認結果
+
+| 操作 | 結果 |
+|------|------|
+| SIGNIN | ✅ 成功 |
+| JWT トークン取得 | ✅ 成功（HS512、有効期限 15 分） |
+| `db.info()` によるユーザー情報取得 | ✅ 成功 |
+
+### 注意事項
+
+`db.info()` のレスポンスに `password` ハッシュが含まれる。本番運用では以下のようにフィールドの SELECT パーミッションを制限することを推奨:
+
+```sql
+DEFINE FIELD password ON user TYPE string
+    PERMISSIONS
+        FOR select NONE
+        FOR create, update FULL;
+```
